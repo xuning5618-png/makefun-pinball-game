@@ -1,58 +1,76 @@
-// 灯笼巷弹珠 · 桌台与物理常量
-// 逻辑坐标：宽 640，高 960，y 向下。所有长度单位为像素，时间单位为秒。
+// Lantern Alley Pinball — shared numbers for the whole table.
+// One place for sizes and tuning so the physics, art and rules agree.
 
-export const W = 640;
-export const H = 960;
+export const VIEW = { width: 960, height: 800 };
 
-export const PHYS = {
-  gravity: 1500,          // 重力加速度 px/s^2
-  ballRadius: 9,
-  restitutionWall: 0.32,  // 墙面反弹
-  restitutionBumper: 1.05,// 灯笼弹珠的弹出（略大于 1 才有“弹”的感觉）
-  airDrag: 0.12,          // 每秒速度衰减比例
-  maxSpeed: 2400,
-  flipperLength: 72,
-  flipperRest: 0.52,      // 挡板静止角（弧度，相对水平向下偏）
-  flipperActive: -0.62,   // 挡板抬起角
-  flipperSpeed: 26,       // 挡板角速度 rad/s
-  flipperBoost: 1150,     // 挡板击球时沿法向附加的速度
-  nudgeImpulse: 190,      // 轻推冲量
-  nudgeCooldown: 0.9,     // 轻推冷却（秒）
-  plungerMaxPower: 1650,  // 弹射最大初速
-  plungerChargeRate: 1.6, // 蓄力速度（每秒充满 1.6 次往返感，实际用正弦摆动）
-  ballSaveSeconds: 12,    // 每颗球开局的救球时间
-  stuckSeconds: 4,        // 球速过低持续这么久视为卡住
+export const TABLE = {
+  left: 36,
+  right: 700,        // outer edge of the shooter lane
+  dividerX: 648,     // wall between the playfield and the shooter lane
+  top: 28,
+  bottom: 772,
+  centerX: 368,
+};
+
+export const BALL = {
+  radius: 11,
+  gravity: 1520,     // px per second squared; a heavy, weighty ball
+  maxSpeed: 1650,
+  drag: 0.06,        // gentle air resistance per second
+  restBounce: 0.42,  // restitution against plain rails
+};
+
+export const FLIPPER = {
+  length: 88,
+  radius: 13,
+  leftPivot: { x: 250, y: 714 },
+  rightPivot: { x: 486, y: 714 },
+  restAngle: 0.56,   // radians below horizontal at rest
+  raisedAngle: -0.52,
+  snapSpeed: 21,     // radians per second while flipping up
+  fallSpeed: 13,     // radians per second while dropping back
+};
+
+export const SHOOTER = {
+  x: 674,
+  restY: 714,
+  minPower: 0.18,
+  launchBase: 900,
+  launchSpan: 680,
+  chargeRate: 0.85,  // full charge in a little over a second
 };
 
 export const SCORE = {
   bumper: 100,
-  slingshot: 50,
-  rollover: 250,
-  laneComplete: 1000,
-  spinner: 10,
-  dropTarget: 150,
-  dropBank: 1000,
-  ramp: 500,
-  rampCombo: 250,   // 连续上桥的额外奖励（每次 +250 递增，上限 3 次）
+  lane: 150,
   skillShot: 1000,
-  orbit: 150,       // 完整绕一圈
-  festivalBonus: 2000,
+  dropTarget: 250,
+  allTargets: 1500,
+  spinnerTick: 25,
+  ramp: 500,
+  rampComboStep: 250,
+  saucer: 750,
+  slingshot: 50,
+  inlane: 75,
+};
+
+export const RULES = {
+  ballsPerGame: 3,
+  maxMultiplier: 5,
+  ballSaveSeconds: 9,
+  tiltWarnings: 3,
+  nudgeCooldown: 0.45,
 };
 
 export const COLORS = {
-  felt: '#14102e',
-  feltEdge: '#241a4e',
-  rail: '#8f7bd8',
-  railGlow: '#b7a5ff',
-  gold: '#ffc44d',
-  red: '#ff4d5e',
-  jade: '#3ddc97',
-  ink: '#f5ead2',
-  dim: '#9b8fc4',
-  ball: '#ffe9a8',
+  ink: '#160b2e',
+  deep: '#1d0f42',
+  panel: '#241257',
+  neonPink: '#ff4f9a',
+  neonCyan: '#37e6ff',
+  lanternRed: '#ff5347',
+  lanternGold: '#ffc94d',
+  jade: '#3fe0a8',
+  paper: '#fff3d6',
+  muted: '#b9a8e8',
 };
-
-// 三颗球 / 每局
-export const BALLS_PER_GAME = 3;
-// 倍率上限
-export const MAX_MULT = 5;

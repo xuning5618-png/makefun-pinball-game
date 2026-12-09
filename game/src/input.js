@@ -1,69 +1,83 @@
-// 灯笼巷弹珠 · 输入：键盘、鼠标、触摸统一成“左挡板 / 右挡板 / 弹射 / 轻推”。
+// Keyboard and mouse controls. This module only translates devices
+// into named actions; the game rules in main.js decide what they mean.
+//
+//   Z or Left arrow    left flipper        / or Right arrow  right flipper
+//   Space (hold)       charge the plunger, release to launch
+//   A / D              nudge the table left / right
+//   M                  mute                R                 restart
+//   Mouse / touch      press the left or right half for that flipper
 
-export class Input {
-  constructor(canvas, hooks) {
-    this.hooks = hooks; // {onLeft(down), onRight(down), onPlunger(down), onNudge(dir), onKey(code), onTap(x,y)}
-    this.leftDown = false;
-    this.rightDown = false;
-    this.plungerDown = false;
-    this._bindKeyboard();
-    this._bindPointer(canvas);
+const KEY_ACTIONS = new Map([
+  ['KeyZ', 'left'],
+  ['ArrowLeft', 'left'],
+  ['Slash', 'right'],
+  ['ArrowRight', 'right'],
+  ['Space', 'plunger'],
+  ['KeyA', 'nudge-left'],
+  ['KeyD', 'nudge-right'],
+  ['KeyM', 'mute'],
+  ['KeyR', 'restart'],
+  ['Enter', 'confirm'],
+  ['ShiftLeft', 'left'],
+  ['ShiftRight', 'right'],
+]);
+
+export function bindInput(canvas, handlers) {
+  const held = new Set();
+
+  function press(action) {
+    if (held.has(action)) return;
+    held.add(action);
+    handlers.onPress?.(action);
   }
 
-  _bindKeyboard() {
-    window.addEventListener('keydown', (e) => {
-      if (e.repeat) { if (e.code === 'Space') e.preventDefault(); return; }
-      switch (e.code) {
-        case 'KeyZ': case 'ArrowLeft':
-          this.leftDown = true; this.hooks.onLeft(true); break;
-        case 'Slash': case 'ArrowRight':
-          this.rightDown = true; this.hooks.onRight(true); break;
-        case 'Space':
-          e.preventDefault(); this.plungerDown = true; this.hooks.onPlunger(true); break;
-        case 'KeyA': this.hooks.onNudge(-1); break;
-        case 'KeyD': this.hooks.onNudge(1); break;
-        default: this.hooks.onKey(e.code);
-      }
-    });
-    window.addEventListener('keyup', (e) => {
-      switch (e.code) {
-        case 'KeyZ': case 'ArrowLeft':
-          this.leftDown = false; this.hooks.onLeft(false); break;
-        case 'Slash': case 'ArrowRight':
-          this.rightDown = false; this.hooks.onRight(false); break;
-        case 'Space':
-          this.plungerDown = false; this.hooks.onPlunger(false); break;
-      }
-    });
-    window.addEventListener('blur', () => {
-      if (this.leftDown) { this.leftDown = false; this.hooks.onLeft(false); }
-      if (this.rightDown) { this.rightDown = false; this.hooks.onRight(false); }
-      if (this.plungerDown) { this.plungerDown = false; this.hooks.onPlunger(false); }
-    });
+  function release(action) {
+    if (!held.delete(action)) return;
+    handlers.onRelease?.(action);
   }
 
-  _bindPointer(canvas) {
-    const pos = (e) => {
-      const r = canvas.getBoundingClientRect();
-      return { x: (e.clientX - r.left) * (canvas.width / r.width), y: (e.clientY - r.top) * (canvas.height / r.height) };
-    };
-    canvas.addEventListener('pointerdown', (e) => {
-      const p = pos(e);
-      // 点下半屏：左半拨左挡板，右半拨右挡板；点上半屏不做事
-      if (p.y > 480) {
-        if (p.x < 320) { this.leftDown = true; this.hooks.onLeft(true); }
-        else { this.rightDown = true; this.hooks.onRight(true); }
-      } else {
-        this.hooks.onTap(p.x, p.y);
-      }
-    });
-    const up = (e) => {
-      const p = pos(e);
-      if (p.x < 320 && this.leftDown) { this.leftDown = false; this.hooks.onLeft(false); }
-      if (p.x >= 320 && this.rightDown) { this.rightDown = false; this.hooks.onRight(false); }
-    };
-    canvas.addEventListener('pointerup', up);
-    canvas.addEventListener('pointercancel', up);
-    canvas.addEventListener('pointerleave', up);
+  window.addEventListener('keydown', (event) => {
+    const action = KEY_ACTIONS.get(event.code);
+    if (!action) return;
+    if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
+    if (!event.repeat) press(action);
+  });
+
+  window.addEventListener('keyup', (event) => {
+    const action = KEY_ACTIONS.get(event.code);
+    if (action) release(action);
+  });
+
+  window.addEventListener('blur', () => {
+    for (const action of [...held]) release(action);
+  });
+
+  function halfAction(event) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width;
+    return x < 0.5 ? 'left' : 'right';
   }
+
+  const pointerActions = new Map();
+  canvas.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    const action = halfAction(event);
+    pointerActions.set(event.pointerId, action);
+    press(action);
+    handlers.onPointer?.();
+  });
+  const endPointer = (event) => {
+    const action = pointerActions.get(event.pointerId);
+    if (action) {
+      pointerActions.delete(event.pointerId);
+      release(action);
+    }
+  };
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
+  return {
+    isHeld: (action) => held.has(action),
+  };
 }

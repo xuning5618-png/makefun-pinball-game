@@ -1,575 +1,570 @@
-// 灯笼巷弹珠 · 主逻辑：状态机、计分、感应器、任务、HUD
-// 玩法目标：灯笼 +100 / 巷道点灯升倍率 / 彩虹桥 +500 / 靶子 +150 /
-// 技能射 +1000 / 锦鲤巡游双倍分；三颗球，掉进黑洞丢球。
+// Lantern Alley Pinball — game state and rules.
+// Physics lives in physics.js, geometry in table.js, art in render.js,
+// sound in audio.js and devices in input.js; this file wires them into
+// a three-ball game with lanes, targets, a ramp and a skill shot.
 
-import { W, H, PHYS, SCORE, BALLS_PER_GAME, MAX_MULT } from './config.js';
-import { Ball, Flipper, Segment, collideSegment, collideCircle, collideFlipper, integrate, clamp } from './physics.js';
-import { buildTable, buildBumpers, buildLanes, buildDropTargets, buildSpinner, buildSkillHole, PLUNGER, FLIPPERS, DRAIN } from './table.js';
-import { Renderer } from './render.js';
-import { SoundBank } from './audio.js';
-import { Input } from './input.js';
+import { FLIPPER, RULES, SCORE, SHOOTER, TABLE } from './config.js';
+import { makeBall, stepBall, distanceTo } from './physics.js';
+import { buildTable, rampPoint } from './table.js';
+import { draw } from './render.js';
+import { AlleyAudio } from './audio.js';
+import { bindInput } from './input.js';
 
-const $ = (id) => document.getElementById(id);
-const canvas = $('game');
-const renderer = new Renderer(canvas);
-const sound = new SoundBank();
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const audio = new AlleyAudio();
 
-// ---- 任务定义 ----
-const MISSIONS = [
-  { id: 'lanes', text: '点亮灯笼巷三盏灯', pts: '1000 分' },
-  { id: 'bank', text: '击落左侧三个靶子', pts: '1000 分' },
-  { id: 'ramp3', text: '一颗球内连上彩虹桥 3 次', pts: '1500 分' },
-  { id: 'skill', text: '弹射打出技能射（顶洞 1000）', pts: '1000 分' },
-  { id: 'festival', text: '触发一次锦鲤巡游', pts: '双倍分 20 秒' },
-];
+function loadBest() {
+  try {
+    return Number(localStorage.getItem('lantern-alley-best')) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveBest(value) {
+  try {
+    localStorage.setItem('lantern-alley-best', String(value));
+  } catch {
+    // Private mode and the like: the best score simply does not stick.
+  }
+}
+
+function makeFlipper(side) {
+  const left = side === 'left';
+  return {
+    side,
+    pivot: left ? { ...FLIPPER.leftPivot } : { ...FLIPPER.rightPivot },
+    length: FLIPPER.length,
+    radius: FLIPPER.radius,
+    angle: left ? FLIPPER.restAngle : Math.PI - FLIPPER.restAngle,
+    omega: 0,
+    pressed: false,
+  };
+}
 
 const game = {
-  state: 'title', // title | ready | playing | ballend | gameover
   time: 0,
-  score: 0,
-  highScore: 0,
-  newHigh: false,
-  ballsLeft: BALLS_PER_GAME,
-  mult: 1,
-  ball: new Ball(PLUNGER.x, PLUNGER.y),
-  ballSaveLeft: 0,
-  ballSaveUsed: false,
-  plungerPower: 0,
-  plungerCharging: false,
-  nudgeCooldown: 0,
-  festivalLeft: 0,
-  rampCombo: 0,
-  rampInChannel: false,
-  rampPrevAngle: null,
-  orbitCooldown: 0,
-  orbitPrevX: null,
-  skillCooldown: 0,
-  bankTimer: 0,
-  missionsDone: {},
-  perBall: { lanes: false, bank: false, ramps: 0 },
-  particles: [],
-  popups: [],
-  stuckTimer: 0,
-  stateTimer: 0,
+  state: 'title',
   table: buildTable(),
-  bumpers: buildBumpers(),
-  lanes: buildLanes(),
-  targets: buildDropTargets(),
-  spinner: buildSpinner(),
-  skillHole: buildSkillHole(),
-  flipperL: new Flipper(FLIPPERS.left.px, FLIPPERS.left.py, 'L'),
-  flipperR: new Flipper(FLIPPERS.right.px, FLIPPERS.right.py, 'R'),
+  ball: makeBall(SHOOTER.x, SHOOTER.restY),
+  flippers: [makeFlipper('left'), makeFlipper('right')],
+  score: 0,
+  best: loadBest(),
+  newBest: false,
+  ballNumber: 1,
+  multiplier: 1,
+  skillLane: 1,
+  charge: 0,
+  charging: false,
+  plungerArmed: true,
+  saveTimer: 0,
+  message: '',
+  messageTimer: 0,
+  bumperFlash: [0, 0, 0],
+  bumperStep: 0,
+  particles: [],
+  floaters: [],
+  trail: [],
+  spinnerAngle: 0,
+  spinnerVel: 0,
+  spinnerTickAcc: 0,
+  rampT: 0,
+  rampCombo: 0,
+  lastRampAt: -99,
+  saucerTimer: 0,
+  drainTimer: 0,
+  enteredField: false,
+  firstLaneTaken: false,
+  tilt: false,
+  nudgeCount: 0,
+  nudgeCooldown: 0,
+  stuckTimer: 0,
+  targetsResetTimer: 0,
+  cooldowns: new Map(),
 };
-game.ball.visible = false;
+game.ball.visible = true;
 
-try { game.highScore = Number(localStorage.getItem('lantern-alley-hiscore') || 0); } catch { game.highScore = 0; }
-
-// ---- 工具 ----
-function addScore(base, x, y, label) {
-  const pts = base * game.mult * (game.festivalLeft > 0 ? 2 : 1);
-  game.score += pts;
-  game.popups.push({ x, y, text: `+${pts}`, color: '#ffc44d', life: 1, big: false });
-  if (label) game.popups.push({ x, y: y - 22, text: label, color: '#f5ead2', life: 1, big: false });
-  return pts;
+function say(text, seconds = 1.6) {
+  game.message = text;
+  game.messageTimer = seconds;
 }
-function burst(x, y, color, n = 12, speed = 260) {
-  for (let i = 0; i < n; i++) {
+
+function burst(x, y, color, count = 14) {
+  for (let i = 0; i < count; i++) {
     const a = Math.random() * Math.PI * 2;
-    const v = speed * (0.4 + Math.random() * 0.8);
-    game.particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, life: 0.6, maxLife: 0.6, size: 2 + Math.random() * 3, color });
+    const speed = 60 + Math.random() * 220;
+    game.particles.push({
+      x, y,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed - 60,
+      size: 2 + Math.random() * 3.5,
+      color,
+      life: 0.55,
+      maxLife: 0.55,
+    });
   }
 }
-function toast(text, ms = 1800) {
-  const el = $('toast');
-  el.textContent = text;
-  el.classList.add('show');
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => el.classList.remove('show'), ms);
-}
-function missionDone(id, x, y) {
-  if (game.missionsDone[id]) return;
-  game.missionsDone[id] = true;
-  toast(`任务完成：${MISSIONS.find((m) => m.id === id).text}`);
-  renderMissions();
-}
 
-// ---- HUD ----
-function renderMissions() {
-  $('missions').innerHTML = MISSIONS.map((m) => `
-    <div class="mission ${game.missionsDone[m.id] ? 'done' : ''}">
-      <span class="tick">✓</span><span>${m.text}</span><span class="pts">${m.pts}</span>
-    </div>`).join('');
-}
-function renderHud() {
-  $('score').textContent = game.score.toLocaleString('en-US');
-  $('hi').textContent = `最高分 ${Math.max(game.highScore, game.score).toLocaleString('en-US')}`;
-  $('mult').textContent = `×${game.mult}${game.festivalLeft > 0 ? ' · 双倍' : ''}`;
-  const balls = $('balls');
-  if (balls.childElementCount !== BALLS_PER_GAME) {
-    balls.innerHTML = Array.from({ length: BALLS_PER_GAME }, () => '<div class="ball-dot"></div>').join('');
+function addScore(points, x, y, label = null) {
+  const total = points * game.multiplier;
+  game.score += total;
+  if (x !== undefined) {
+    game.floaters.push({
+      x, y,
+      text: label || `+${total}`,
+      color: '#ffc94d',
+      life: 0.9,
+      maxLife: 0.9,
+    });
   }
-  [...balls.children].forEach((d, i) => d.classList.toggle('spent', i >= game.ballsLeft));
-  document.querySelectorAll('.lane-letter').forEach((el) => {
-    el.classList.toggle('lit', !!game.lanes[Number(el.dataset.lane)].lit);
-  });
+  return total;
 }
-renderMissions();
-renderHud();
 
-// ---- 流程 ----
-function resetBallToPlunger() {
-  const b = game.ball;
-  b.x = PLUNGER.x; b.y = PLUNGER.y; b.vx = 0; b.vy = 0; b.trail.length = 0;
-  b.visible = true;
-  game.plungerPower = 0;
-  game.plungerCharging = false;
-  game.ballSaveLeft = PHYS.ballSaveSeconds;
-  game.ballSaveUsed = false;
-  game.perBall = { lanes: false, bank: false, ramps: 0 };
-  game.rampCombo = 0;
-  game.rampInChannel = false;
-  game.rampPrevAngle = null;
-  game.stuckTimer = 0;
-  for (const l of game.lanes) l.lit = false;
-  for (const t of game.targets) t.down = false;
-  game.skillHole.lit = true;
+function cooled(key, seconds) {
+  const until = game.cooldowns.get(key) || 0;
+  if (game.time < until) return false;
+  game.cooldowns.set(key, game.time + seconds);
+  return true;
+}
+
+function resetTableLights() {
+  for (const lane of game.table.lanes) lane.lit = false;
+  for (const post of game.table.posts) {
+    if (post.kind === 'target') post.down = false;
+  }
+}
+
+function serveBall() {
+  game.ball = makeBall(SHOOTER.x, SHOOTER.restY);
+  game.ball.visible = true;
+  game.state = 'ready';
+  game.charge = 0;
+  game.charging = false;
+  game.enteredField = false;
+  game.firstLaneTaken = false;
+  game.tilt = false;
+  game.nudgeCount = 0;
+  game.skillLane = Math.floor(Math.random() * 3);
+  game.trail.length = 0;
 }
 
 function startGame() {
-  sound.ensure();
   game.score = 0;
-  game.mult = 1;
-  game.ballsLeft = BALLS_PER_GAME;
-  game.newHigh = false;
-  game.festivalLeft = 0;
-  game.missionsDone = {};
-  renderMissions();
-  resetBallToPlunger();
-  game.state = 'ready';
-  toast('第 1 颗球 · 按住空格蓄力');
+  game.ballNumber = 1;
+  game.multiplier = 1;
+  game.newBest = false;
+  game.rampCombo = 0;
+  resetTableLights();
+  serveBall();
+  say('Ball 1 — light the SKILL lane!', 2);
 }
 
-function launchBall() {
-  const b = game.ball;
-  const power = 0.35 + 0.65 * game.plungerPower; // 轻按也有基本力度
-  b.vy = -PHYS.plungerMaxPower * power;
-  b.vx = 0;
+function launch() {
+  const power = Math.max(SHOOTER.minPower, game.charge);
+  game.ball.vx = -14;
+  game.ball.vy = -(SHOOTER.launchBase + SHOOTER.launchSpan * power);
   game.state = 'playing';
-  sound.launch();
-  game.plungerPower = 0;
-  game.plungerCharging = false;
+  game.saveTimer = RULES.ballSaveSeconds;
+  game.charge = 0;
+  audio.launch();
 }
 
-function loseBall(saved) {
-  const b = game.ball;
-  if (saved) {
-    toast('救球！球送回弹射器');
-    sound.rollover();
-    resetBallToPlunger();
-    game.state = 'ready';
+function endBall() {
+  if (game.saveTimer > 0) {
+    audio.save();
+    say('BALL SAVED!', 1.8);
+    serveBall();
+    game.saveTimer = 0;
     return;
   }
-  sound.drain();
-  game.ballsLeft -= 1;
-  renderHud();
-  if (game.ballsLeft <= 0) {
+  audio.drain();
+  game.state = 'drained';
+  game.drainTimer = 1.1;
+  game.ball.visible = false;
+}
+
+function finishDrain() {
+  if (game.ballNumber >= RULES.ballsPerGame) {
     game.state = 'gameover';
-    game.stateTimer = 0;
-    if (game.score > game.highScore) {
-      game.highScore = game.score;
-      game.newHigh = true;
-      try { localStorage.setItem('lantern-alley-hiscore', String(game.highScore)); } catch { /* ignore */ }
+    if (game.score > game.best) {
+      game.best = game.score;
+      game.newBest = true;
+      saveBest(game.best);
     }
-    sound.gameOver();
+    audio.gameOver();
   } else {
-    game.state = 'ballend';
-    game.stateTimer = 0;
-    b.visible = false;
+    game.ballNumber += 1;
+    game.multiplier = 1;
+    resetTableLights();
+    serveBall();
+    say(`Ball ${game.ballNumber}`, 1.6);
   }
 }
 
-function startFestival() {
-  if (game.festivalLeft > 0) return;
-  game.festivalLeft = 20;
-  game.score += SCORE.festivalBonus;
-  toast('🐟 锦鲤巡游！20 秒双倍分');
-  sound.festival();
-  missionDone('festival', 320, 300);
-  burst(320, 300, '#3ddc97', 30, 340);
-}
-
-// ---- 碰撞与感应 ----
-function distToSegment(px, py, ax, ay, bx, by) {
-  const dx = bx - ax, dy = by - ay;
-  const l2 = dx * dx + dy * dy || 1;
-  let t = ((px - ax) * dx + (py - ay) * dy) / l2;
-  t = clamp(t, 0, 1);
-  const cx = ax + dx * t, cy = ay + dy * t;
-  return { d: Math.hypot(px - cx, py - cy), nx: (px - cx) || 0, ny: (py - cy) || 0, cx, cy };
-}
-
-function stepPhysics(dt) {
-  const b = game.ball;
-  const sub = 1 / 120;
-  let remain = dt;
-  while (remain > 0) {
-    const h = Math.min(sub, remain);
-    remain -= h;
-    game.flipperL.update(h);
-    game.flipperR.update(h);
-    integrate(b, h);
-    // 墙
-    for (let pass = 0; pass < 2; pass++) {
-      for (const w of game.table.walls) collideSegment(b, w);
-    }
-    // 灯笼
-    for (const bum of game.bumpers) {
-      const hit = collideCircle(b, bum.x, bum.y, bum.r, PHYS.restitutionBumper);
-      if (hit > 60) {
-        bum.flash = 1;
-        bum.hits += 1;
-        addScore(SCORE.bumper, bum.x, bum.y - bum.r - 8);
-        burst(bum.x, bum.y, '#ff4d5e', 10, 220);
-        sound.bumper();
-        renderer.shake = Math.max(renderer.shake, 3);
-      }
-    }
-    // 挡板
-    for (const fl of [game.flipperL, game.flipperR]) {
-      const kick = collideFlipper(b, fl);
-      if (kick > 0) { sound.flipper(); renderer.shake = Math.max(renderer.shake, 1.5); }
-    }
-    // 掉落靶（右侧面）
-    for (const t of game.targets) {
-      if (t.down) continue;
-      const seg = new Segment(t.x + t.w, t.y, t.x + t.w, t.y + t.h, 0.4);
-      if (collideSegment(b, seg)) {
-        t.down = true;
-        addScore(SCORE.dropTarget, t.x + 30, t.y);
-        burst(t.x + t.w, t.y + t.h / 2, '#3ddc97', 10, 200);
-        sound.target();
-        if (game.targets.every((x) => x.down)) {
-          addScore(SCORE.dropBank, 160, 520, '三靶全落！');
-          game.perBall.bank = true;
-          missionDone('bank', 160, 520);
-          sound.bank();
-          game.bankTimer = 1.0; // 1 秒后复位
-          checkFestival();
-        }
-      }
-    }
-    // 转轮（当前角度的线段）
-    const sp = game.spinner;
-    const hx = Math.cos(sp.angle) * sp.len / 2, hy = Math.sin(sp.angle) * sp.len / 2;
-    const spSeg = new Segment(sp.x - hx, sp.y - hy, sp.x + hx, sp.y + hy, 0.3);
-    if (sp.cooldown <= 0 && collideSegment(b, spSeg)) {
-      sp.angVel += (b.vx * 0.002 + 2) * (Math.random() > 0.5 ? 1 : -1);
-      sp.cooldown = 0.2;
-      addScore(SCORE.spinner, sp.x, sp.y - 30);
-      sound.spinner();
-    }
-    // 弹弓斜面：额外一脚
-    checkSling(b, 236, 700, 262, 762, -1);
-    checkSling(b, 404, 700, 378, 762, 1);
+function onLane(lane, index) {
+  if (!cooled(`lane-${index}`, 0.9)) return;
+  const skill = !game.firstLaneTaken && index === game.skillLane;
+  game.firstLaneTaken = true;
+  lane.lit = true;
+  audio.lane();
+  burst(lane.x, lane.y, '#ffc94d', 12);
+  if (skill) {
+    addScore(SCORE.skillShot, lane.x, lane.y - 44, `SKILL +${SCORE.skillShot * game.multiplier}`);
+    say('SKILL SHOT!', 1.8);
+    audio.fanfare();
+  } else {
+    addScore(SCORE.lane, lane.x, lane.y - 40);
   }
-}
-
-function checkSling(b, ax, ay, bx, by, dir) {
-  const key = dir < 0 ? 'slingL' : 'slingR';
-  game._slingCd = game._slingCd || {};
-  if ((game._slingCd[key] || 0) > 0) return;
-  const { d } = distToSegment(b.x, b.y, ax, ay, bx, by);
-  if (d < b.r + 2) {
-    // 沿斜面法向（朝上、朝内）踢一脚
-    b.vx += dir * 320;
-    b.vy -= 420;
-    game._slingCd[key] = 0.18;
-    addScore(SCORE.slingshot, (ax + bx) / 2, ay - 14);
-    burst((ax + bx) / 2, (ay + by) / 2, '#b7a5ff', 8, 180);
-    sound.sling();
-    renderer.shake = Math.max(renderer.shake, 2);
-  }
-}
-
-function checkSensors(dt) {
-  const b = game.ball;
-  if (game.state !== 'playing' || !b.visible) return;
-
-  // 巷道感应圈
-  for (const lane of game.lanes) {
-    if (lane.lit) continue;
-    if (Math.hypot(b.x - lane.x, b.y - lane.y) < lane.r + b.r * 0.5) {
-      lane.lit = true;
-      addScore(SCORE.rollover, lane.x, lane.y - 30, lane.letter);
-      sound.rollover();
-      burst(lane.x, lane.y, '#ff4d5e', 10, 200);
-      if (game.lanes.every((l) => l.lit)) {
-        game.mult = Math.min(MAX_MULT, game.mult + 1);
-        addScore(SCORE.laneComplete, 320, 220, `三灯全亮！倍率 ×${game.mult}`);
-        sound.laneComplete();
-        game.perBall.lanes = true;
-        missionDone('lanes', 320, 220);
-        for (const l of game.lanes) l.lit = false;
-        renderHud();
-        checkFestival();
-      }
-      renderHud();
-    }
-  }
-
-  // 技能射孔：球落入顶洞
-  if (game.skillCooldown > 0) game.skillCooldown -= dt;
-  const hole = game.skillHole;
-  if (hole.lit && game.skillCooldown <= 0 && Math.hypot(b.x - hole.x, b.y - hole.y) < hole.r) {
-    hole.lit = false;
-    game.skillCooldown = 3;
-    addScore(SCORE.skillShot, hole.x, hole.y + 34, '技能射！');
-    sound.skill();
-    burst(hole.x, hole.y, '#ffc44d', 18, 260);
-    missionDone('skill', hole.x, hole.y + 34);
-    b.y = hole.y + 44; b.vy = 260; b.vx = (Math.random() - 0.5) * 120;
-  }
-
-  // 彩虹桥：球在环形通道内，角度从 0.62 方向向 -2.33 方向穿过中点
-  const dx = b.x - 420, dy = b.y - 510;
-  const dist = Math.hypot(dx, dy);
-  const ang = Math.atan2(dy, dx);
-  const inChannel = dist > 94 && dist < 146 && ang < 0.62 && ang > -2.33;
-  if (inChannel) {
-    // 球沿通道从桥口（角 0.62）向出口（角 -2.33）穿过中点 -1.0 时计一次上桥
-    if (game.rampPrevAngle !== null && game.rampPrevAngle > -1.0 && ang <= -1.0) {
-      game.rampCombo += 1;
-      game.perBall.ramps += 1;
-      const bonus = SCORE.ramp + (game.rampCombo - 1) * SCORE.rampCombo;
-      addScore(bonus, 420, 340, game.rampCombo > 1 ? `彩虹桥 ×${game.rampCombo}` : '彩虹桥！');
-      sound.ramp();
-      burst(420, 360, '#3ddc97', 14, 240);
-      if (game.rampCombo >= 3) missionDone('ramp3', 420, 340);
-    }
-    game.rampInChannel = true;
-  } else if (game.rampInChannel && dist > 170) {
-    game.rampInChannel = false;
-  }
-  game.rampPrevAngle = inChannel ? ang : null;
-
-  // 绕场一圈：球在顶部从右向左越过中线
-  if (game.orbitCooldown > 0) game.orbitCooldown -= dt;
-  if (b.y < 130 && game.orbitPrevX !== null && game.orbitPrevX > 320 && b.x <= 320 && game.orbitCooldown <= 0) {
-    game.orbitCooldown = 2;
-    addScore(SCORE.orbit, 320, 100, '绕场一周！');
-  }
-  game.orbitPrevX = b.x;
-
-  // 排水：球掉到黑洞
-  if (b.y > DRAIN.y && b.x > DRAIN.x0 - 20 && b.x < DRAIN.x1 + 20) {
-    if (game.ballSaveLeft > 0 && !game.ballSaveUsed) {
-      game.ballSaveUsed = true;
-      loseBall(true);
+  if (game.table.lanes.every((l) => l.lit)) {
+    for (const l of game.table.lanes) l.lit = false;
+    if (game.multiplier < RULES.maxMultiplier) {
+      game.multiplier += 1;
+      say(`Multiplier ×${game.multiplier}!`, 1.8);
+      audio.fanfare();
     } else {
-      loseBall(false);
+      addScore(1000, TABLE.centerX, 210, 'LANES +1000');
     }
-    return;
   }
-  // 球滚回弹射道：回到待发射状态（不丢球）
-  if (b.y > 880 && b.x > 596 && b.speed() < 120) {
-    resetBallToPlunger();
-    game.state = 'ready';
-    toast('球回到弹射器 · 按住空格发射');
-    return;
+}
+
+function onTarget(post) {
+  post.down = true;
+  audio.target();
+  burst(post.x, post.y, '#3fe0a8', 12);
+  addScore(SCORE.dropTarget, post.x + 34, post.y);
+  const targets = game.table.posts.filter((p) => p.kind === 'target');
+  if (targets.every((p) => p.down)) {
+    addScore(SCORE.allTargets, 190, 392, `ALL TARGETS +${SCORE.allTargets * game.multiplier}`);
+    say('All targets down!', 1.8);
+    audio.fanfare();
+    game.targetsResetTimer = 1.2;
   }
-  // 卡住检测：球在同一个小范围里待太久就送回弹射器。
-  // 例外：球正停在挡板上（合法的“托球”）或在弹射道里时不算卡住。
-  const onFlipper = [game.flipperL, game.flipperR].some((fl) => {
-    const tip = fl.tip();
-    const d = distToSegment(b.x, b.y, fl.px, fl.py, tip.x, tip.y).d;
-    return d < b.r + 2;
+}
+
+function handleHits(hits) {
+  for (const { kind, post, seg, hit } of hits) {
+    if (kind === 'bumper') {
+      const index = game.table.posts.filter((p) => p.kind === 'bumper').indexOf(post);
+      if (cooled(`bumper-${index}`, 0.12)) {
+        game.bumperFlash[index] = 1;
+        game.bumperStep = (game.bumperStep + 1) % 5;
+        audio.bumper(game.bumperStep);
+        burst(post.x, post.y, '#ff7a59', 10);
+        addScore(SCORE.bumper, post.x, post.y - 46);
+      }
+    } else if (kind === 'target' && !post.down) {
+      onTarget(post);
+    } else if ((kind === 'sling-left' || kind === 'sling-right') && hit.impact > 60) {
+      if (cooled(kind, 0.25)) {
+        game.ball.vx += hit.nx * 300;
+        game.ball.vy += hit.ny * 300 - 60;
+        audio.sling();
+        addScore(SCORE.slingshot, game.ball.x, game.ball.y - 26);
+      }
+    }
+    void seg;
+  }
+}
+
+function updateFlippers(dt) {
+  for (const flipper of game.flippers) {
+    const left = flipper.side === 'left';
+    const rest = left ? FLIPPER.restAngle : Math.PI - FLIPPER.restAngle;
+    const raised = left ? FLIPPER.raisedAngle : Math.PI - FLIPPER.raisedAngle;
+    const target = flipper.pressed && !game.tilt ? raised : rest;
+    const speed = flipper.pressed ? FLIPPER.snapSpeed : FLIPPER.fallSpeed;
+    const delta = Math.max(-speed * dt, Math.min(speed * dt, target - flipper.angle));
+    flipper.angle += delta;
+    flipper.omega = dt > 0 ? delta / dt : 0;
+  }
+}
+
+function updateSensors() {
+  const { ball, table } = game;
+  table.lanes.forEach((lane, i) => {
+    if (distanceTo(ball, lane.x, lane.y) < lane.r) onLane(lane, i);
   });
-  const inLane = b.x > 592;
-  if (!onFlipper && !inLane) {
-    if (!game._stuckAnchor) game._stuckAnchor = { x: b.x, y: b.y, t: 0 };
-    const moved = Math.hypot(b.x - game._stuckAnchor.x, b.y - game._stuckAnchor.y);
-    if (moved < 12) {
-      game._stuckAnchor.t += dt;
-      if (game._stuckAnchor.t > 4) {
-        toast('球卡住了，已送回弹射器');
-        resetBallToPlunger();
-        game.state = 'ready';
-      }
-    } else {
-      game._stuckAnchor = { x: b.x, y: b.y, t: 0 };
+
+  // Spinner gate: a fast pass sets it whirling and ticks up points.
+  if (distanceTo(ball, table.spinner.x, table.spinner.y) < table.spinner.r && cooled('spinner', 0.5)) {
+    game.spinnerVel += 14 + Math.hypot(ball.vx, ball.vy) * 0.02;
+  }
+
+  // Skill cup: catch a gentle ball, pay out, kick it back into play.
+  const speed = Math.hypot(ball.vx, ball.vy);
+  if (distanceTo(ball, table.saucer.x, table.saucer.y) < 20 && speed < 560 && cooled('saucer', 1)) {
+    game.state = 'saucer';
+    game.saucerTimer = 0.85;
+    ball.x = table.saucer.x;
+    ball.y = table.saucer.y;
+    ball.vx = 0;
+    ball.vy = 0;
+    audio.saucer();
+    burst(ball.x, ball.y, '#ffc94d', 18);
+    addScore(SCORE.saucer, ball.x, ball.y - 44);
+  }
+
+  // Rainbow Bridge entrance: only a ball travelling up the mouth rides.
+  const mouth = table.rampEntrance;
+  if (distanceTo(ball, mouth.x, mouth.y) < mouth.r && ball.vy < -110 && cooled('ramp', 1)) {
+    game.state = 'ramp';
+    game.rampT = 0;
+    audio.ramp();
+    const combo = game.time - game.lastRampAt < 20 ? game.rampCombo + 1 : 0;
+    game.rampCombo = combo;
+    game.lastRampAt = game.time;
+    addScore(SCORE.ramp + combo * SCORE.rampComboStep, mouth.x, mouth.y - 64,
+      combo ? `RAMP ×${combo + 1}` : 'RAMP');
+    burst(mouth.x, mouth.y, '#ff4f9a', 16);
+  }
+
+  // Inlane rollovers beside each flipper.
+  if (ball.y > 628 && ball.y < 676) {
+    if (ball.x > 150 && ball.x < 205 && cooled('inlane-l', 1.2)) {
+      addScore(SCORE.inlane, ball.x, ball.y - 24);
+      audio.lane();
     }
-  } else {
-    game._stuckAnchor = null;
-  }
-  // 越界兜底
-  if (b.x < -30 || b.x > W + 30 || b.y > H + 40) {
-    resetBallToPlunger();
-    game.state = 'ready';
+    if (ball.x > 531 && ball.x < 586 && cooled('inlane-r', 1.2)) {
+      addScore(SCORE.inlane, ball.x, ball.y - 24);
+      audio.lane();
+    }
   }
 }
 
-function checkFestival() {
-  if (game.perBall.lanes && game.perBall.bank && game.festivalLeft <= 0) startFestival();
-}
-
-// ---- 主循环 ----
-let last = performance.now();
-function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now;
+function update(dt) {
+  if (game.frozen) return; // screenshot staging holds one posed frame
   game.time += dt;
-
-  // 计时器衰减
-  for (const bum of game.bumpers) bum.flash = Math.max(0, bum.flash - dt * 3);
+  if (game.messageTimer > 0) game.messageTimer -= dt;
+  game.bumperFlash = game.bumperFlash.map((f) => Math.max(0, f - dt * 4));
   if (game.nudgeCooldown > 0) game.nudgeCooldown -= dt;
-  if (game.festivalLeft > 0) game.festivalLeft -= dt;
-  if (game.ballSaveLeft > 0 && game.state === 'playing') game.ballSaveLeft -= dt;
-  if (game.bankTimer > 0) {
-    game.bankTimer -= dt;
-    if (game.bankTimer <= 0) for (const t of game.targets) t.down = false;
-  }
-  for (const k in (game._slingCd || {})) game._slingCd[k] -= dt;
-  if (game.spinner.cooldown > 0) game.spinner.cooldown -= dt;
-  game.spinner.angle += game.spinner.angVel * dt;
-  game.spinner.angVel *= Math.max(0, 1 - 1.5 * dt);
-
-  // 蓄力摆动（正弦往返）
-  if (game.plungerCharging && game.state === 'ready') {
-    game.plungerPower = 0.5 + 0.5 * Math.sin(game.time * 3.2);
-  }
-
-  // 状态推进
-  if (game.state === 'playing') {
-    stepPhysics(dt);
-    checkSensors(dt);
-  } else if (game.state === 'ballend') {
-    game.stateTimer += dt;
-    if (game.stateTimer > 1.2) {
-      resetBallToPlunger();
-      game.state = 'ready';
-      toast(`第 ${BALLS_PER_GAME - game.ballsLeft + 1} 颗球 · 按住空格蓄力`);
+  if (game.targetsResetTimer > 0) {
+    game.targetsResetTimer -= dt;
+    if (game.targetsResetTimer <= 0) {
+      for (const post of game.table.posts) if (post.kind === 'target') post.down = false;
     }
   }
-  // 粒子与飘分
+
+  // Particles and score floaters.
   for (const p of game.particles) {
-    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 500 * dt; p.life -= dt;
+    p.life -= dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 420 * dt;
   }
   game.particles = game.particles.filter((p) => p.life > 0);
-  for (const p of game.popups) { p.y -= 34 * dt; p.life -= dt * 0.9; }
-  game.popups = game.popups.filter((p) => p.life > 0);
+  for (const f of game.floaters) {
+    f.life -= dt;
+    f.y -= 44 * dt;
+  }
+  game.floaters = game.floaters.filter((f) => f.life > 0);
 
-  renderer.draw(game);
-  renderHud();
+  // Spinner whirls down, ticking points as it turns.
+  if (Math.abs(game.spinnerVel) > 0.05) {
+    game.spinnerAngle += game.spinnerVel * dt;
+    game.spinnerTickAcc += Math.abs(game.spinnerVel * dt);
+    game.spinnerVel *= Math.max(0, 1 - 1.1 * dt);
+    while (game.spinnerTickAcc > Math.PI / 2) {
+      game.spinnerTickAcc -= Math.PI / 2;
+      addScore(SCORE.spinnerTick, game.table.spinner.x, game.table.spinner.y - 44);
+      audio.spinner();
+    }
+  }
+
+  updateFlippers(dt);
+
+  if (game.state === 'ready') {
+    if (game.charging) game.charge = Math.min(1, game.charge + SHOOTER.chargeRate * dt);
+    game.ball.x = SHOOTER.x;
+    game.ball.y = SHOOTER.restY + game.charge * 16;
+    return;
+  }
+
+  if (game.state === 'drained') {
+    game.drainTimer -= dt;
+    if (game.drainTimer <= 0) finishDrain();
+    return;
+  }
+
+  if (game.state === 'saucer') {
+    game.saucerTimer -= dt;
+    if (game.saucerTimer <= 0) {
+      game.state = 'playing';
+      game.ball.vx = 320;
+      game.ball.vy = -580;
+    }
+    return;
+  }
+
+  if (game.state === 'ramp') {
+    game.rampT += dt / 0.95;
+    const p = rampPoint(game.table.rampPath, Math.min(1, game.rampT));
+    game.ball.x = p.x;
+    game.ball.y = p.y;
+    game.ball.spin += dt * 9;
+    pushTrail();
+    if (game.rampT >= 1) {
+      game.state = 'playing';
+      game.ball.vx = -70;
+      game.ball.vy = 260;
+    }
+    return;
+  }
+
+  if (game.state !== 'playing') return;
+
+  if (game.saveTimer > 0) game.saveTimer -= dt;
+  if (game.ball.x < TABLE.dividerX - 6) game.enteredField = true;
+
+  const substeps = Math.max(1, Math.round(dt / (1 / 240)));
+  const step = dt / substeps;
+  for (let i = 0; i < substeps; i++) {
+    const hits = stepBall(game.ball, step, {
+      segments: game.table.segments,
+      posts: game.table.posts,
+      flippers: game.flippers,
+    });
+    handleHits(hits);
+    if (game.state !== 'playing') break;
+  }
+  pushTrail();
+  if (game.state === 'playing') updateSensors();
+
+  // A weak launch falls back to the plunger: serve it again quietly.
+  if (game.state === 'playing' && !game.enteredField &&
+      game.ball.x > TABLE.dividerX && game.ball.y > 688 && Math.abs(game.ball.vy) < 260) {
+    serveBall();
+    say('Too soft — launch again', 1.4);
+    return;
+  }
+
+  // Watchdog: a ball that somehow settles gets a gentle shake loose.
+  const speed = Math.hypot(game.ball.vx, game.ball.vy);
+  if (game.state === 'playing' && speed < 28 && game.ball.y < 680) {
+    game.stuckTimer += dt;
+    if (game.stuckTimer > 2.2) {
+      game.ball.vx += game.ball.x < TABLE.centerX ? 190 : -190;
+      game.ball.vy -= 240;
+      game.stuckTimer = 0;
+    }
+  } else {
+    game.stuckTimer = 0;
+  }
+
+  if (game.state === 'playing' && game.ball.y > game.table.drainY) endBall();
+}
+
+function pushTrail() {
+  game.trail.push({ x: game.ball.x, y: game.ball.y });
+  if (game.trail.length > 14) game.trail.shift();
+}
+
+function nudge(direction) {
+  if (game.state !== 'playing' || game.nudgeCooldown > 0) return;
+  game.nudgeCooldown = RULES.nudgeCooldown;
+  game.ball.vx += direction * 150;
+  game.ball.vy -= 40;
+  game.nudgeCount += 1;
+  audio.flipper();
+  if (game.nudgeCount >= RULES.tiltWarnings && !game.tilt) {
+    game.tilt = true;
+    say('TILT! Flippers dead', 2);
+  } else if (game.nudgeCount === RULES.tiltWarnings - 1) {
+    say('Careful…', 1);
+  }
+  setTimeout(() => { game.nudgeCount = Math.max(0, game.nudgeCount - 1); }, 2600);
+}
+
+const input = bindInput(canvas, {
+  onPress(action) {
+    audio.wake();
+    if (action === 'left' || action === 'right') {
+      const flipper = game.flippers[action === 'left' ? 0 : 1];
+      if (!flipper.pressed) audio.flipper();
+      flipper.pressed = true;
+    } else if (action === 'plunger' || action === 'confirm') {
+      if (game.state === 'title' || game.state === 'gameover') {
+        startGame();
+        game.plungerArmed = false; // the starting press must not launch
+      } else if (game.state === 'ready' && game.plungerArmed) {
+        game.charging = true;
+      }
+    } else if (action === 'nudge-left') {
+      nudge(-1);
+    } else if (action === 'nudge-right') {
+      nudge(1);
+    } else if (action === 'mute') {
+      say(audio.toggleMute() ? 'Muted' : 'Sound on', 1);
+    } else if (action === 'restart') {
+      startGame();
+    }
+  },
+  onRelease(action) {
+    if (action === 'left' || action === 'right') {
+      game.flippers[action === 'left' ? 0 : 1].pressed = false;
+    } else if (action === 'plunger') {
+      game.plungerArmed = true;
+      if (game.state === 'ready' && game.charging) {
+        game.charging = false;
+        launch();
+      }
+    }
+  },
+  onPointer() {
+    audio.wake();
+    if (game.state === 'title' || game.state === 'gameover') startGame();
+  },
+});
+void input;
+
+// Staged scenes for screenshots: ?shot=title|ready|action|ramp
+function stageShot(name) {
+  game.frozen = true;
+  if (name === 'ready') {
+    startGame();
+  } else if (name === 'action') {
+    startGame();
+    game.state = 'playing';
+    game.enteredField = true;
+    game.score = 24750;
+    game.multiplier = 3;
+    game.ballNumber = 2;
+    game.saveTimer = 5;
+    game.table.lanes[0].lit = true;
+    game.table.lanes[1].lit = true;
+    game.table.posts.find((p) => p.kind === 'target').down = true;
+    game.bumperFlash = [0.9, 0.2, 0];
+    game.ball.x = 452;
+    game.ball.y = 318;
+    game.ball.vx = -300;
+    game.ball.vy = 210;
+    game.spinnerVel = 16;
+    say('Multiplier ×3!', 3);
+  } else if (name === 'ramp') {
+    startGame();
+    game.state = 'ramp';
+    game.rampT = 0.42;
+    game.score = 31200;
+    game.multiplier = 4;
+    game.table.lanes[2].lit = true;
+    const p = rampPoint(game.table.rampPath, game.rampT);
+    game.ball.x = p.x;
+    game.ball.y = p.y;
+    say('Rainbow Bridge!', 3);
+  }
+}
+const shot = new URLSearchParams(location.search).get('shot');
+if (shot) stageShot(shot);
+
+// A small handle for automated play-testing in a headless browser.
+window.__alley = { game, startGame, launch };
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw(ctx, game);
   requestAnimationFrame(frame);
-}
-
-// ---- 输入 ----
-new Input(canvas, {
-  onLeft(down) {
-    game.flipperL.pressed = down;
-    if (down) sound.ensure();
-    if (game.state === 'title' && down) startGame();
-  },
-  onRight(down) {
-    game.flipperR.pressed = down;
-    if (down) sound.ensure();
-    if (game.state === 'title' && down) startGame();
-  },
-  onPlunger(down) {
-    if (game.state === 'title' && down) { startGame(); return; }
-    if (game.state !== 'ready') return;
-    if (down) {
-      sound.ensure();
-      game.plungerCharging = true;
-      game.plungerPower = 0;
-    } else if (game.plungerCharging) {
-      launchBall();
-    }
-  },
-  onNudge(dir) {
-    if (game.state !== 'playing' || game.nudgeCooldown > 0) return;
-    game.nudgeCooldown = PHYS.nudgeCooldown;
-    game.ball.vx += dir * PHYS.nudgeImpulse;
-    game.ball.vy -= 50;
-    renderer.shake = Math.max(renderer.shake, 4);
-  },
-  onKey(code) {
-    if (code === 'Space' || code === 'Enter') {
-      if (game.state === 'title') startGame();
-      else if (game.state === 'gameover') startGame();
-    }
-    if (code === 'KeyR') startGame();
-    if (code === 'KeyM') {
-      const muted = sound.toggleMute();
-      $('btn-mute').textContent = muted ? '🔇 已静音' : '🔊 声音开';
-    }
-  },
-  onTap() { /* 点上半屏不做事 */ },
-});
-
-$('btn-start').addEventListener('click', () => {
-  if (game.state === 'title' || game.state === 'gameover') startGame();
-  else if (game.state === 'ready') { game.plungerCharging = true; setTimeout(() => { if (game.plungerCharging) launchBall(); }, 500); }
-});
-$('btn-mute').addEventListener('click', () => {
-  sound.ensure();
-  const muted = sound.toggleMute();
-  $('btn-mute').textContent = muted ? '🔇 已静音' : '🔊 声音开';
-});
-
-// ---- 截图 / 调试用的 staging（?setup=...）：仍是游戏本体的真实运行 ----
-// setup=action1 激战中 · action2 彩虹桥 · ready 待发射 · over 结算画面
-function applySetup() {
-  const q = new URLSearchParams(location.search);
-  const setup = q.get('setup');
-  if (!setup) return;
-  if (setup === 'title') return;
-  startGame();
-  if (setup === 'ready') {
-    game.plungerPower = 0.62; // 蓄力条固定在六成，便于截图
-    game.plungerCharging = false;
-    return;
-  }
-  if (setup === 'over') {
-    game.score = 48250;
-    game.ballsLeft = 0;
-    game.state = 'gameover';
-    game.newHigh = true;
-    return;
-  }
-  // 进入实战并摆好球
-  game.state = 'playing';
-  game.ballSaveLeft = 0;
-  const b = game.ball;
-  if (setup === 'action1') {
-    game.score = 12800;
-    game.mult = 2;
-    game.lanes[0].lit = true;
-    game.targets[0].down = true;
-    b.x = 300; b.y = 430; b.vx = 240; b.vy = -520;
-  } else if (setup === 'action2') {
-    game.score = 25400;
-    game.mult = 3;
-    game.lanes[0].lit = true; game.lanes[1].lit = true;
-    game.festivalLeft = 14;
-    game.rampCombo = 2;
-    // 球正在彩虹桥通道内上行
-    const a = -1.15;
-    b.x = 420 + Math.cos(a) * 120; b.y = 510 + Math.sin(a) * 120;
-    b.vx = 160; b.vy = -560;
-  } else if (setup === 'action3') {
-    game.score = 9100;
-    game.mult = 1;
-    b.x = 320; b.y = 700; b.vx = -80; b.vy = -300;
-  }
-  b.visible = true;
-}
-
-// 供自动化测试读取状态
-window.__game = game;
-applySetup();
-// staging 截图时不留提示条，免得挡住顶洞与横幅
-if (new URLSearchParams(location.search).get('setup')) {
-  document.getElementById('toast').classList.remove('show');
 }
 requestAnimationFrame(frame);

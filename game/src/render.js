@@ -1,502 +1,595 @@
-// 灯笼巷弹珠 · 渲染：Canvas 2D 手绘桌台——霓虹灯笼、锦鲤、云纹、彩虹桥。
-// 所有美术都是代码画的，不加载任何图片文件。
+// All the art is drawn with Canvas paths: a neon night-market alley,
+// paper lanterns for bumpers, a rainbow bridge ramp, and a score panel.
+// No images, no fonts beyond the system stack, nothing from the network.
 
-import { COLORS, W, H } from './config.js';
+import { COLORS, TABLE, VIEW } from './config.js';
+import { rampPoint } from './table.js';
 
-export class Renderer {
-  constructor(canvas) {
-    this.cv = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.shake = 0; // 震屏强度（像素），由 main.js 设置后每帧衰减
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function glowCircle(ctx, x, y, r, color, alpha = 0.35) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, color);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBackdrop(ctx, time) {
+  const sky = ctx.createLinearGradient(0, 0, 0, VIEW.height);
+  sky.addColorStop(0, '#12082e');
+  sky.addColorStop(0.55, COLORS.deep);
+  sky.addColorStop(1, '#0d0620');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+
+  // Distant rooftops and lit windows behind the table.
+  ctx.fillStyle = 'rgba(10,4,28,0.85)';
+  const roofs = [0, 90, 210, 330, 470, 600, 720, 840];
+  roofs.forEach((x, i) => {
+    const h = 120 + ((i * 53) % 90);
+    ctx.fillRect(x, VIEW.height - h, 130, h);
+    ctx.beginPath();
+    ctx.moveTo(x - 8, VIEW.height - h);
+    ctx.lineTo(x + 65, VIEW.height - h - 34);
+    ctx.lineTo(x + 138, VIEW.height - h);
+    ctx.closePath();
+    ctx.fill();
+  });
+  ctx.fillStyle = 'rgba(255,201,77,0.75)';
+  for (let i = 0; i < 46; i++) {
+    const x = (i * 197) % VIEW.width;
+    const y = 560 + ((i * 89) % 210);
+    if ((i + Math.floor(time * 0.7)) % 9 !== 0) ctx.fillRect(x, y, 5, 7);
   }
 
-  draw(s) {
-    const c = this.ctx;
-    c.save();
-    c.clearRect(0, 0, W, H);
-    if (this.shake > 0.2) {
-      c.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
-      this.shake *= 0.86;
+  // Strings of small lanterns swaying over the alley.
+  for (let row = 0; row < 2; row++) {
+    const yBase = 6 + row * 4;
+    ctx.strokeStyle = 'rgba(255,243,214,0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let x = 0; x <= VIEW.width; x += 16) {
+      const y = yBase + Math.sin(x / 150 + row) * 7 + 10;
+      if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
-    this._felt(c, s);
-    this._decor(c, s);
-    this._lanes(c, s);
-    this._dropTargets(c, s);
-    this._spinner(c, s);
-    this._ramp(c, s);
-    this._walls(c, s);
-    this._bumpers(c, s);
-    this._flippers(c, s);
-    this._plunger(c, s);
-    this._particles(c, s);
-    this._ball(c, s);
-    this._popups(c, s);
-    this._overlay(c, s);
-    c.restore();
-  }
-
-  // ---- 底板 ----
-  _felt(c, s) {
-    const g = c.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#1b1340');
-    g.addColorStop(0.55, COLORS.felt);
-    g.addColorStop(1, '#0e0a24');
-    c.fillStyle = g;
-    c.fillRect(0, 0, W, H);
-    // 细腻的底纹圆点
-    c.fillStyle = 'rgba(255,255,255,0.025)';
-    for (let y = 40; y < H; y += 46) {
-      for (let x = 24 + ((y / 46) % 2) * 23; x < W; x += 46) {
-        c.beginPath(); c.arc(x, y, 2, 0, 7); c.fill();
-      }
+    ctx.stroke();
+    for (let i = 0; i < 12; i++) {
+      const x = 34 + i * 80 + row * 38;
+      const sway = Math.sin(time * 1.4 + i * 1.7 + row * 2) * 3;
+      const y = yBase + Math.sin(x / 150 + row) * 7 + 22;
+      const colors = [COLORS.lanternRed, COLORS.lanternGold, COLORS.neonPink, COLORS.jade];
+      glowCircle(ctx, x + sway, y, 26, colors[i % 4], 0.30);
+      ctx.fillStyle = colors[i % 4];
+      ctx.beginPath();
+      ctx.ellipse(x + sway, y, 9, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(22,11,46,0.8)';
+      ctx.fillRect(x + sway - 4, y - 15, 8, 4);
+      ctx.fillRect(x + sway - 4, y + 11, 8, 4);
     }
   }
+}
 
-  // ---- 装饰：顶部灯串、锦鲤、云纹 ----
-  _decor(c, s) {
-    // 顶部灯串
-    c.save();
-    c.strokeStyle = 'rgba(255,196,77,0.5)';
-    c.lineWidth = 2;
-    c.beginPath();
-    c.moveTo(40, 30);
-    c.quadraticCurveTo(320, 78, 600, 30);
-    c.stroke();
-    for (let i = 0; i < 9; i++) {
-      const t = i / 8;
-      const x = 40 + 560 * t;
-      const y = 30 + Math.sin(t * Math.PI) * 34;
-      this._miniLantern(c, x, y + 8, 9 + 3 * Math.sin(s.time * 2 + i), i % 2 ? COLORS.red : COLORS.gold);
-    }
-    c.restore();
-    // 锦鲤（中下部游动）
-    this._koi(c, 150 + Math.sin(s.time * 0.35) * 26, 700, 0.9, s.time);
-    this._koi(c, 470 - Math.sin(s.time * 0.3 + 2) * 22, 760, -0.9, s.time + 3);
-    // 云纹
-    c.strokeStyle = 'rgba(155,143,196,0.20)';
-    c.lineWidth = 3;
-    for (const [x, y, r] of [[110, 640, 26], [520, 660, 30], [320, 830, 22]]) {
-      c.beginPath(); c.arc(x, y, r, Math.PI * 0.1, Math.PI * 0.9); c.stroke();
-      c.beginPath(); c.arc(x + r * 0.7, y + 6, r * 0.6, Math.PI * 1.05, Math.PI * 1.95); c.stroke();
-    }
+function drawTableBase(ctx) {
+  // Cabinet shadow and the playfield slab.
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.65)';
+  ctx.shadowBlur = 34;
+  ctx.shadowOffsetY = 14;
+  roundRect(ctx, 18, 14, 700, 772, 34);
+  const felt = ctx.createLinearGradient(0, 0, 0, VIEW.height);
+  felt.addColorStop(0, '#2a1660');
+  felt.addColorStop(0.5, '#22104f');
+  felt.addColorStop(1, '#180b3a');
+  ctx.fillStyle = felt;
+  ctx.fill();
+  ctx.restore();
+
+  // Painted alley floor: perspective planks and a winding neon path.
+  ctx.save();
+  roundRect(ctx, 18, 14, 700, 772, 34);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(185,168,232,0.10)';
+  ctx.lineWidth = 2;
+  for (let y = 90; y < 790; y += 56) {
+    ctx.beginPath();
+    ctx.moveTo(18, y);
+    ctx.lineTo(718, y - 26);
+    ctx.stroke();
   }
+  ctx.strokeStyle = 'rgba(55,230,255,0.20)';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.moveTo(120, 790);
+  ctx.bezierCurveTo(180, 620, 520, 640, 500, 470);
+  ctx.bezierCurveTo(486, 340, 210, 360, 250, 210);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,79,154,0.16)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(620, 790);
+  ctx.bezierCurveTo(560, 600, 180, 560, 190, 400);
+  ctx.stroke();
+  ctx.restore();
 
-  _miniLantern(c, x, y, r, color) {
-    c.save();
-    c.shadowColor = color; c.shadowBlur = 12;
-    c.fillStyle = color;
-    c.beginPath(); c.ellipse(x, y, r * 0.72, r, 0, 0, 7); c.fill();
-    c.shadowBlur = 0;
-    c.strokeStyle = 'rgba(0,0,0,0.35)'; c.lineWidth = 1;
-    for (let k = -1; k <= 1; k++) {
-      c.beginPath(); c.ellipse(x + k * r * 0.28, y, r * 0.16, r * 0.92, 0, 0, 7); c.stroke();
+  // Neon rim.
+  roundRect(ctx, 18, 14, 700, 772, 34);
+  ctx.strokeStyle = COLORS.neonPink;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  roundRect(ctx, 26, 22, 684, 756, 28);
+  ctx.strokeStyle = 'rgba(55,230,255,0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+}
+
+function drawRails(ctx, table) {
+  ctx.lineCap = 'round';
+  for (const seg of table.segments) {
+    if (seg.kind === 'roof') continue;
+    const hot = seg.kind.startsWith('sling');
+    ctx.strokeStyle = hot ? COLORS.neonPink : 'rgba(255,243,214,0.85)';
+    ctx.lineWidth = hot ? 6 : 5;
+    ctx.beginPath();
+    ctx.moveTo(seg.x1, seg.y1);
+    ctx.lineTo(seg.x2, seg.y2);
+    ctx.stroke();
+    ctx.strokeStyle = hot ? 'rgba(255,79,154,0.35)' : 'rgba(55,230,255,0.30)';
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(seg.x1, seg.y1);
+    ctx.lineTo(seg.x2, seg.y2);
+    ctx.stroke();
+  }
+  // Roof arc drawn as one smooth neon tube.
+  ctx.strokeStyle = COLORS.neonCyan;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.ellipse(368, 168, 332, 140, 0, Math.PI, Math.PI * 2);
+  ctx.stroke();
+}
+
+function drawLanes(ctx, table, skillLane) {
+  table.lanes.forEach((lane, i) => {
+    const lit = lane.lit;
+    const skill = i === skillLane;
+    glowCircle(ctx, lane.x, lane.y, 52, lit ? COLORS.lanternGold : COLORS.neonCyan, lit ? 0.5 : 0.18);
+    ctx.beginPath();
+    ctx.arc(lane.x, lane.y, 27, 0, Math.PI * 2);
+    ctx.fillStyle = lit ? 'rgba(255,201,77,0.92)' : 'rgba(36,18,87,0.9)';
+    ctx.fill();
+    ctx.strokeStyle = skill ? COLORS.neonPink : COLORS.neonCyan;
+    ctx.lineWidth = skill ? 4 : 2.5;
+    ctx.stroke();
+    ctx.fillStyle = lit ? COLORS.ink : COLORS.paper;
+    ctx.font = 'bold 26px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(lane.name, lane.x, lane.y + 1);
+    if (skill) {
+      ctx.fillStyle = COLORS.neonPink;
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText('SKILL', lane.x, lane.y - 42);
     }
-    c.fillStyle = COLORS.gold;
-    c.fillRect(x - 3, y - r - 3, 6, 3);
-    c.fillRect(x - 3, y + r, 6, 3);
-    c.restore();
-  }
+  });
+}
 
-  _koi(c, x, y, dir, t) {
-    c.save();
-    c.translate(x, y);
-    c.scale(dir, 1);
-    const wig = Math.sin(t * 3) * 0.15;
-    c.fillStyle = 'rgba(255,120,90,0.5)';
-    c.beginPath();
-    c.ellipse(0, 0, 34, 13, wig, 0, 7);
-    c.fill();
-    c.fillStyle = 'rgba(255,255,255,0.55)';
-    c.beginPath(); c.ellipse(-8, -3, 12, 7, wig, 0, 7); c.fill();
-    c.beginPath(); c.ellipse(12, 4, 9, 5, wig, 0, 7); c.fill();
-    // 尾巴
-    c.fillStyle = 'rgba(255,120,90,0.45)';
-    c.beginPath();
-    c.moveTo(-30, 0);
-    c.quadraticCurveTo(-48, -12 + Math.sin(t * 3) * 6, -52, -14 + Math.sin(t * 3) * 8);
-    c.quadraticCurveTo(-44, 0, -52, 14 - Math.sin(t * 3) * 8);
-    c.quadraticCurveTo(-48, 12 - Math.sin(t * 3) * 6, -30, 0);
-    c.fill();
-    // 眼
-    c.fillStyle = '#1a1030';
-    c.beginPath(); c.arc(24, -4, 2.4, 0, 7); c.fill();
-    c.restore();
+function drawBumper(ctx, post, flash, time) {
+  const pulse = 1 + flash * 0.16 + Math.sin(time * 2.4 + post.x) * 0.015;
+  glowCircle(ctx, post.x, post.y, post.r * 2.5, COLORS.lanternRed, 0.30 + flash * 0.45);
+  ctx.save();
+  ctx.translate(post.x, post.y);
+  ctx.scale(pulse, pulse);
+  // Lantern body with ribs.
+  const body = ctx.createRadialGradient(-8, -10, 4, 0, 0, post.r);
+  body.addColorStop(0, '#ffd9a0');
+  body.addColorStop(0.45, '#ff7a59');
+  body.addColorStop(1, '#d92c3c');
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, post.r * 0.92, post.r, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(120,10,30,0.55)';
+  ctx.lineWidth = 2;
+  for (const k of [-0.62, -0.3, 0, 0.3, 0.62]) {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, Math.abs(k) * post.r + 2, post.r, 0, 0, Math.PI * 2);
+    ctx.stroke();
   }
+  ctx.fillStyle = '#7a1020';
+  ctx.fillRect(-11, -post.r - 6, 22, 8);
+  ctx.fillRect(-11, post.r - 2, 22, 8);
+  ctx.strokeStyle = COLORS.lanternGold;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, post.r + 6);
+  ctx.lineTo(0, post.r + 20);
+  ctx.stroke();
+  ctx.fillStyle = '#fff7e0';
+  ctx.font = 'bold 30px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(post.label, 0, 1);
+  ctx.restore();
+}
 
-  // ---- 巷道感应圈 ----
-  _lanes(c, s) {
-    for (const lane of s.lanes) {
-      c.save();
-      if (lane.lit) {
-        c.shadowColor = COLORS.red; c.shadowBlur = 22;
-        c.fillStyle = COLORS.red;
+function drawTargets(ctx, table) {
+  for (const post of table.posts) {
+    if (post.kind === 'bumper') continue;
+    if (post.kind === 'target') {
+      if (post.down) {
+        ctx.fillStyle = 'rgba(185,168,232,0.25)';
+        roundRect(ctx, post.x - 15, post.y + 8, 30, 7, 3);
+        ctx.fill();
       } else {
-        c.fillStyle = '#2c2358';
+        glowCircle(ctx, post.x, post.y, 34, COLORS.jade, 0.28);
+        roundRect(ctx, post.x - 15, post.y - 21, 30, 42, 8);
+        ctx.fillStyle = '#0e5c46';
+        ctx.fill();
+        ctx.strokeStyle = COLORS.jade;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = COLORS.paper;
+        ctx.font = 'bold 20px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('靶', post.x, post.y + 1);
       }
-      c.beginPath(); c.arc(lane.x, lane.y, lane.r, 0, 7); c.fill();
-      c.shadowBlur = 0;
-      c.strokeStyle = lane.lit ? '#ffb3ba' : COLORS.rail;
-      c.lineWidth = 2.5;
-      c.beginPath(); c.arc(lane.x, lane.y, lane.r, 0, 7); c.stroke();
-      c.fillStyle = lane.lit ? '#fff' : COLORS.dim;
-      c.font = 'bold 24px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText(lane.letter, lane.x, lane.y + 1);
-      c.restore();
+    } else {
+      ctx.beginPath();
+      ctx.arc(post.x, post.y, post.r, 0, Math.PI * 2);
+      ctx.fillStyle = COLORS.paper;
+      ctx.fill();
+      ctx.strokeStyle = COLORS.neonCyan;
+      ctx.lineWidth = 3;
+      ctx.stroke();
     }
-    // 技能射孔
-    const hole = s.skillHole;
-    c.save();
-    c.fillStyle = '#05030f';
-    c.beginPath(); c.arc(hole.x, hole.y, hole.r, 0, 7); c.fill();
-    c.strokeStyle = hole.lit ? COLORS.gold : '#453a7d';
-    c.lineWidth = 2.5;
-    c.beginPath(); c.arc(hole.x, hole.y, hole.r, 0, 7); c.stroke();
-    if (hole.lit) {
-      c.shadowColor = COLORS.gold; c.shadowBlur = 14;
-      c.fillStyle = COLORS.gold;
-      c.font = 'bold 13px sans-serif';
-      c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText('1000', hole.x, hole.y);
-    }
-    c.restore();
   }
+}
 
-  // ---- 掉落靶 ----
-  _dropTargets(c, s) {
-    for (const t of s.targets) {
-      c.save();
-      c.translate(t.x, t.y);
-      if (t.down) {
-        c.fillStyle = '#241b4d';
-        c.fillRect(0, 8, t.w, t.h - 8);
-        c.strokeStyle = '#3a2a6e';
-      } else {
-        c.shadowColor = COLORS.jade; c.shadowBlur = 10;
-        c.fillStyle = COLORS.jade;
-        c.fillRect(0, 0, t.w, t.h);
-        c.shadowBlur = 0;
-        c.fillStyle = 'rgba(0,0,0,0.3)';
-        c.fillRect(0, t.h - 8, t.w, 3);
-      }
-      c.lineWidth = 2;
-      c.strokeStyle = t.down ? '#3a2a6e' : '#b8ffdf';
-      c.strokeRect(0, t.down ? 8 : 0, t.w, t.down ? t.h - 8 : t.h);
-      c.restore();
+function drawRamp(ctx, table, time) {
+  const path = table.rampPath;
+  // Elevated bridge: two rails with rainbow ties, entrance arch.
+  for (const offset of [-15, 15]) {
+    ctx.strokeStyle = 'rgba(255,243,214,0.9)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let i = 0; i <= 40; i++) {
+      const p = rampPoint(path, i / 40);
+      const q = rampPoint(path, Math.min(1, i / 40 + 0.01));
+      const dx = q.x - p.x;
+      const dy = q.y - p.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const x = p.x + (-dy / len) * offset;
+      const y = p.y + (dx / len) * offset;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
-    c.save();
-    c.fillStyle = COLORS.dim;
-    c.font = '11px sans-serif';
-    c.textAlign = 'left';
-    c.fillText('靶', 82, 460);
-    c.restore();
+    ctx.stroke();
   }
+  const tieColors = [COLORS.lanternRed, COLORS.lanternGold, COLORS.jade, COLORS.neonCyan, COLORS.neonPink];
+  for (let i = 0; i <= 22; i++) {
+    const t = i / 22;
+    const p = rampPoint(path, t);
+    ctx.strokeStyle = tieColors[i % tieColors.length];
+    ctx.globalAlpha = 0.75;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 13, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  // Entrance arch with a sign.
+  const e = table.rampEntrance;
+  glowCircle(ctx, e.x, e.y - 26, 58, COLORS.neonPink, 0.25 + Math.sin(time * 3) * 0.06);
+  ctx.strokeStyle = COLORS.neonPink;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(e.x, e.y + 18, 40, Math.PI, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = COLORS.paper;
+  ctx.font = 'bold 19px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('彩虹桥', e.x, e.y - 34);
+}
 
-  // ---- 转轮 ----
-  _spinner(c, s) {
-    const sp = s.spinner;
-    c.save();
-    c.translate(sp.x, sp.y);
-    c.rotate(sp.angle);
-    c.fillStyle = '#2c2358';
-    c.beginPath(); c.arc(0, 0, 7, 0, 7); c.fill();
-    c.strokeStyle = COLORS.gold; c.lineWidth = 5; c.lineCap = 'round';
-    c.shadowColor = COLORS.gold; c.shadowBlur = 8;
-    c.beginPath(); c.moveTo(-sp.len / 2, 0); c.lineTo(sp.len / 2, 0); c.stroke();
-    c.restore();
-    c.save();
-    c.fillStyle = COLORS.dim; c.font = '11px sans-serif'; c.textAlign = 'center';
-    c.fillText('转轮 +10', sp.x, sp.y + 34);
-    c.restore();
-  }
+function drawSaucerAndSpinner(ctx, game) {
+  const s = game.table.saucer;
+  glowCircle(ctx, s.x, s.y, 48, COLORS.lanternGold, 0.3);
+  ctx.beginPath();
+  ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+  ctx.fillStyle = '#3a1c07';
+  ctx.fill();
+  ctx.strokeStyle = COLORS.lanternGold;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(s.x, s.y, s.r - 9, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255,201,77,0.5)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = COLORS.lanternGold;
+  ctx.font = 'bold 15px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('750', s.x, s.y + 42);
 
-  // ---- 彩虹桥 ----
-  _ramp(c, s) {
-    const c2 = c;
-    const drawArc = (r, a0, a1, color, width) => {
-      c2.save();
-      c2.strokeStyle = color;
-      c2.lineWidth = width;
-      c2.lineCap = 'round';
-      c2.beginPath();
-      c2.arc(420, 510, r, a0, a1, false);
-      c2.stroke();
-      c2.restore();
-    };
-    // 桥面底色（先画宽的半透明带，再画两条边）
-    c.save();
-    c.strokeStyle = 'rgba(61,220,151,0.10)';
-    c.lineWidth = 34;
-    c.beginPath(); c.arc(420, 510, 120, -2.33, 0.78, false); c.stroke();
-    c.restore();
-    drawArc(138, -2.33, 0.62, '#3ddc97', 5);
-    drawArc(102, -2.33, 0.95, '#3ddc97', 5);
-    // 桥拱小灯
-    for (let i = 0; i <= 6; i++) {
-      const a = -2.33 + (0.62 + 2.33) * (i / 6);
-      const x = 420 + Math.cos(a) * 120, y = 510 + Math.sin(a) * 120;
-      c.save();
-      c.shadowColor = COLORS.jade; c.shadowBlur = 8;
-      c.fillStyle = i % 2 ? COLORS.gold : COLORS.jade;
-      c.beginPath(); c.arc(x, y, 3.5, 0, 7); c.fill();
-      c.restore();
-    }
-    c.save();
-    c.fillStyle = COLORS.jade; c.font = 'bold 13px sans-serif'; c.textAlign = 'center';
-    c.fillText('彩虹桥 +500', 420, 338);
-    c.restore();
+  const sp = game.table.spinner;
+  ctx.save();
+  ctx.translate(sp.x, sp.y);
+  ctx.rotate(game.spinnerAngle);
+  for (let i = 0; i < 4; i++) {
+    ctx.rotate(Math.PI / 2);
+    ctx.fillStyle = i % 2 ? COLORS.neonCyan : COLORS.neonPink;
+    roundRect(ctx, -5, -sp.r, 10, sp.r - 4, 5);
+    ctx.fill();
   }
+  ctx.restore();
+  ctx.beginPath();
+  ctx.arc(sp.x, sp.y, 8, 0, Math.PI * 2);
+  ctx.fillStyle = COLORS.paper;
+  ctx.fill();
+}
 
-  // ---- 墙（发光导轨）----
-  _walls(c, s) {
-    c.save();
-    c.strokeStyle = COLORS.rail;
-    c.lineWidth = 4;
-    c.lineCap = 'round';
-    c.lineJoin = 'round';
-    c.shadowColor = COLORS.railGlow;
-    c.shadowBlur = 7;
-    for (const w of s.table.walls) {
-      c.beginPath(); c.moveTo(w.ax, w.ay); c.lineTo(w.bx, w.by); c.stroke();
-    }
-    c.restore();
-  }
+function drawFlipper(ctx, flipper) {
+  const tipX = flipper.pivot.x + Math.cos(flipper.angle) * flipper.length;
+  const tipY = flipper.pivot.y + Math.sin(flipper.angle) * flipper.length;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+  ctx.lineWidth = flipper.radius * 2 + 5;
+  ctx.beginPath();
+  ctx.moveTo(flipper.pivot.x, flipper.pivot.y + 5);
+  ctx.lineTo(tipX, tipY + 5);
+  ctx.stroke();
+  const grad = ctx.createLinearGradient(flipper.pivot.x, flipper.pivot.y, tipX, tipY);
+  grad.addColorStop(0, '#ff8fb8');
+  grad.addColorStop(1, COLORS.neonPink);
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = flipper.radius * 2;
+  ctx.beginPath();
+  ctx.moveTo(flipper.pivot.x, flipper.pivot.y);
+  ctx.lineTo(tipX, tipY);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(flipper.pivot.x, flipper.pivot.y - 5);
+  ctx.lineTo(tipX, tipY - 5);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(flipper.pivot.x, flipper.pivot.y, 9, 0, Math.PI * 2);
+  ctx.fillStyle = COLORS.paper;
+  ctx.fill();
+}
 
-  // ---- 灯笼（弹点）----
-  _bumpers(c, s) {
-    for (const b of s.bumpers) {
-      const glow = b.flash;
-      c.save();
-      c.shadowColor = COLORS.red;
-      c.shadowBlur = 14 + glow * 34;
-      const g = c.createRadialGradient(b.x - 8, b.y - 10, 2, b.x, b.y, b.r + 2);
-      g.addColorStop(0, glow > 0.3 ? '#fff2f2' : '#ff8a94');
-      g.addColorStop(0.55, COLORS.red);
-      g.addColorStop(1, '#a3121f');
-      c.fillStyle = g;
-      c.beginPath(); c.arc(b.x, b.y, b.r, 0, 7); c.fill();
-      c.shadowBlur = 0;
-      // 灯笼竖纹
-      c.strokeStyle = 'rgba(0,0,0,0.35)';
-      c.lineWidth = 1.5;
-      for (let k = -2; k <= 2; k++) {
-        c.beginPath();
-        c.ellipse(b.x + k * 8, b.y, 5, b.r * 0.9, 0, 0, 7);
-        c.stroke();
-      }
-      // 顶部金盖与底部流苏
-      c.fillStyle = COLORS.gold;
-      c.fillRect(b.x - 7, b.y - b.r - 5, 14, 5);
-      c.fillRect(b.x - 5, b.y + b.r, 10, 4);
-      c.strokeStyle = COLORS.gold; c.lineWidth = 2;
-      c.beginPath(); c.moveTo(b.x - 4, b.y + b.r + 4); c.lineTo(b.x - 4, b.y + b.r + 12); c.stroke();
-      c.beginPath(); c.moveTo(b.x + 4, b.y + b.r + 4); c.lineTo(b.x + 4, b.y + b.r + 12); c.stroke();
-      // “100” 字样
-      c.fillStyle = 'rgba(255,255,255,0.9)';
-      c.font = 'bold 13px sans-serif';
-      c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText('100', b.x, b.y + 1);
-      c.restore();
-    }
-  }
+function drawBall(ctx, game) {
+  const { ball } = game;
+  if (!ball.visible) return;
+  // Motion trail.
+  game.trail.forEach((p, i) => {
+    ctx.globalAlpha = (i / game.trail.length) * 0.30;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, ball.r * (0.45 + 0.5 * i / game.trail.length), 0, Math.PI * 2);
+    ctx.fillStyle = COLORS.neonCyan;
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  glowCircle(ctx, ball.x, ball.y, 42, '#ffffff', 0.35);
+  const g = ctx.createRadialGradient(ball.x - 4, ball.y - 5, 2, ball.x, ball.y, ball.r + 2);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.55, '#cfd8ff');
+  g.addColorStop(1, '#6f7fc9');
+  ctx.beginPath();
+  ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(22,11,46,0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // A painted dot so the spin reads.
+  ctx.beginPath();
+  ctx.arc(ball.x + Math.cos(ball.spin) * 5, ball.y + Math.sin(ball.spin) * 5, 2.6, 0, Math.PI * 2);
+  ctx.fillStyle = COLORS.lanternRed;
+  ctx.fill();
+}
 
-  // ---- 挡板 ----
-  _flippers(c, s) {
-    for (const fl of [s.flipperL, s.flipperR]) {
-      const tip = fl.tip();
-      c.save();
-      c.shadowColor = COLORS.gold; c.shadowBlur = 12;
-      c.strokeStyle = '#ffe9a8';
-      c.lineWidth = 13;
-      c.lineCap = 'round';
-      c.beginPath(); c.moveTo(fl.px, fl.py); c.lineTo(tip.x, tip.y); c.stroke();
-      c.shadowBlur = 0;
-      c.strokeStyle = '#c98f1b';
-      c.lineWidth = 13;
-      c.beginPath(); c.moveTo(fl.px, fl.py); c.lineTo(tip.x, tip.y); c.stroke();
-      // 轴心
-      c.fillStyle = '#3a2a6e';
-      c.beginPath(); c.arc(fl.px, fl.py, 8, 0, 7); c.fill();
-      c.fillStyle = COLORS.gold;
-      c.beginPath(); c.arc(fl.px, fl.py, 4, 0, 7); c.fill();
-      c.restore();
-    }
-    // 弹弓帽
-    for (const [x, y, dir] of [[206, 700, 1], [434, 700, -1]]) {
-      c.save();
-      c.fillStyle = '#2c2358';
-      c.strokeStyle = COLORS.rail;
-      c.lineWidth = 2;
-      c.beginPath();
-      c.moveTo(x, y);
-      c.lineTo(x + dir * 30, y);
-      c.lineTo(x + dir * 56, y + 62);
-      c.closePath();
-      c.fill(); c.stroke();
-      c.fillStyle = COLORS.dim; c.font = '11px sans-serif'; c.textAlign = 'center';
-      c.fillText('50', x + dir * 28, y + 34);
-      c.restore();
-    }
+function drawPlunger(ctx, game) {
+  const x = TABLE.dividerX + 26;
+  const pull = game.charge * 34;
+  ctx.fillStyle = '#0d0620';
+  roundRect(ctx, x - 13, 724, 26, 46, 6);
+  ctx.fill();
+  ctx.strokeStyle = COLORS.lanternGold;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x, 730 + pull);
+  ctx.lineTo(x, 762);
+  ctx.stroke();
+  for (let i = 0; i < 5; i++) {
+    const y = 734 + pull + i * 6;
+    ctx.beginPath();
+    ctx.moveTo(x - 9, y);
+    ctx.lineTo(x + 9, y + 3);
+    ctx.stroke();
   }
+  if (game.state === 'ready') {
+    ctx.fillStyle = COLORS.paper;
+    ctx.font = 'bold 15px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SPACE', x, 700);
+    // Charge meter beside the lane.
+    ctx.fillStyle = 'rgba(255,243,214,0.2)';
+    roundRect(ctx, x + 16, 560, 8, 150, 4);
+    ctx.fill();
+    ctx.fillStyle = game.charge > 0.8 ? COLORS.lanternRed : COLORS.lanternGold;
+    const h = 150 * game.charge;
+    roundRect(ctx, x + 16, 710 - h, 8, h, 4);
+    ctx.fill();
+  }
+}
 
-  // ---- 弹射器 ----
-  _plunger(c, s) {
-    // 弹簧
-    c.save();
-    c.strokeStyle = '#8f7bd8';
-    c.lineWidth = 3;
-    c.beginPath();
-    const baseY = 906;
-    const topY = 906 - 26 - s.plungerPower * 26;
-    for (let y = baseY; y > topY; y -= 6) {
-      c.moveTo(606, y); c.lineTo(626, y - 3);
-    }
-    c.stroke();
-    // 蓄力条
-    if (s.state === 'ready' || s.state === 'plunger') {
-      const h = 120 * s.plungerPower;
-      const g = c.createLinearGradient(0, 900, 0, 780);
-      g.addColorStop(0, COLORS.jade); g.addColorStop(0.6, COLORS.gold); g.addColorStop(1, COLORS.red);
-      c.fillStyle = '#241b4d';
-      c.fillRect(600, 780, 32, 120);
-      c.fillStyle = g;
-      c.fillRect(600, 900 - h, 32, h);
-      c.strokeStyle = COLORS.rail; c.lineWidth = 2;
-      c.strokeRect(600, 780, 32, 120);
-      c.fillStyle = COLORS.ink; c.font = 'bold 12px sans-serif'; c.textAlign = 'center';
-      c.fillText('蓄力', 616, 770);
-    }
-    c.restore();
+function drawParticles(ctx, game) {
+  for (const p of game.particles) {
+    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
   }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center';
+  for (const f of game.floaters) {
+    ctx.globalAlpha = Math.max(0, f.life / f.maxLife);
+    ctx.fillStyle = f.color;
+    ctx.font = 'bold 21px sans-serif';
+    ctx.fillText(f.text, f.x, f.y);
+  }
+  ctx.globalAlpha = 1;
+}
 
-  // ---- 粒子 ----
-  _particles(c, s) {
-    for (const p of s.particles) {
-      c.save();
-      c.globalAlpha = Math.max(0, p.life / p.maxLife);
-      c.fillStyle = p.color;
-      c.beginPath(); c.arc(p.x, p.y, p.size, 0, 7); c.fill();
-      c.restore();
-    }
-  }
+function drawPanel(ctx, game) {
+  const x = 736;
+  roundRect(ctx, x, 14, 210, 772, 24);
+  ctx.fillStyle = 'rgba(29,15,66,0.92)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,201,77,0.65)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
 
-  // ---- 球 ----
-  _ball(c, s) {
-    const b = s.ball;
-    if (!b.visible) return;
-    // 拖影
-    for (let i = 0; i < b.trail.length; i++) {
-      const t = b.trail[i];
-      c.save();
-      c.globalAlpha = (i / b.trail.length) * 0.25;
-      c.fillStyle = COLORS.gold;
-      c.beginPath(); c.arc(t.x, t.y, b.r * (0.4 + 0.5 * (i / b.trail.length)), 0, 7); c.fill();
-      c.restore();
-    }
-    c.save();
-    c.shadowColor = COLORS.gold; c.shadowBlur = 16;
-    const g = c.createRadialGradient(b.x - 3, b.y - 4, 1, b.x, b.y, b.r + 1);
-    g.addColorStop(0, '#fffbe8');
-    g.addColorStop(0.5, COLORS.ball);
-    g.addColorStop(1, '#d89a1e');
-    c.fillStyle = g;
-    c.beginPath(); c.arc(b.x, b.y, b.r, 0, 7); c.fill();
-    c.shadowBlur = 0;
-    c.strokeStyle = 'rgba(120,70,0,0.5)';
-    c.lineWidth = 1;
-    c.beginPath(); c.arc(b.x, b.y, b.r - 1, 0, 7); c.stroke();
-    c.restore();
-  }
+  ctx.textAlign = 'center';
+  ctx.fillStyle = COLORS.lanternGold;
+  ctx.font = 'bold 31px "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText('灯笼巷', x + 105, 66);
+  ctx.fillStyle = COLORS.paper;
+  ctx.font = 'bold 17px sans-serif';
+  ctx.fillText('LANTERN ALLEY', x + 105, 94);
+  ctx.font = 'bold 15px sans-serif';
+  ctx.fillStyle = COLORS.neonPink;
+  ctx.fillText('P I N B A L L', x + 105, 118);
 
-  // ---- 飘分 ----
-  _popups(c, s) {
-    for (const p of s.popups) {
-      c.save();
-      c.globalAlpha = Math.max(0, p.life);
-      c.fillStyle = p.color || COLORS.gold;
-      c.font = `bold ${p.big ? 26 : 18}px "PingFang SC","Microsoft YaHei",sans-serif`;
-      c.textAlign = 'center';
-      c.shadowColor = p.color || COLORS.gold;
-      c.shadowBlur = 10;
-      c.fillText(p.text, p.x, p.y);
-      c.restore();
-    }
-  }
+  const stat = (label, value, y, color = COLORS.paper) => {
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText(label, x + 105, y);
+    ctx.fillStyle = color;
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText(value, x + 105, y + 36);
+  };
+  stat('SCORE', game.score.toLocaleString('en-US'), 168, COLORS.lanternGold);
+  stat('BEST', game.best.toLocaleString('en-US'), 262);
+  stat('BALL', game.state === 'gameover' ? '—' : `${game.ballNumber} / 3`, 356);
+  stat('MULTIPLIER', `×${game.multiplier}`, 450, COLORS.jade);
 
-  // ---- 状态覆盖层 ----
-  _overlay(c, s) {
-    if (s.state === 'title') {
-      c.save();
-      c.fillStyle = 'rgba(8,5,22,0.72)';
-      c.fillRect(0, 0, W, H);
-      c.textAlign = 'center';
-      c.shadowColor = COLORS.red; c.shadowBlur = 26;
-      c.fillStyle = COLORS.gold;
-      c.font = 'bold 54px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.fillText('灯笼巷', W / 2, 380);
-      c.fillStyle = '#fff';
-      c.font = 'bold 44px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.fillText('弹 珠', W / 2, 440);
-      c.shadowBlur = 0;
-      c.fillStyle = COLORS.dim;
-      c.font = '15px sans-serif';
-      c.fillText('LANTERN ALLEY PINBALL', W / 2, 478);
-      c.fillStyle = COLORS.ink;
-      c.font = '17px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.fillText('点亮三盏灯笼巷 · 冲上彩虹桥 · 别让球掉进黑洞', W / 2, 540);
-      const pulse = 0.6 + 0.4 * Math.sin(s.time * 4);
-      c.globalAlpha = pulse;
-      c.fillStyle = COLORS.gold;
-      c.font = 'bold 20px sans-serif';
-      c.fillText('按 空格 或点 开始游戏 开始', W / 2, 610);
-      c.restore();
-    } else if (s.state === 'gameover') {
-      c.save();
-      c.fillStyle = 'rgba(8,5,22,0.78)';
-      c.fillRect(0, 0, W, H);
-      c.textAlign = 'center';
-      c.fillStyle = COLORS.gold;
-      c.font = 'bold 40px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.fillText('游戏结束', W / 2, 400);
-      c.fillStyle = '#fff';
-      c.font = 'bold 30px sans-serif';
-      c.fillText(`最终得分 ${s.score}`, W / 2, 460);
-      c.fillStyle = s.newHigh ? COLORS.jade : COLORS.dim;
-      c.font = '17px sans-serif';
-      c.fillText(s.newHigh ? '★ 新纪录！★' : `最高分 ${s.highScore}`, W / 2, 500);
-      c.globalAlpha = 0.6 + 0.4 * Math.sin(s.time * 4);
-      c.fillStyle = COLORS.ink;
-      c.font = '18px sans-serif';
-      c.fillText('按 R 再来一局', W / 2, 570);
-      c.restore();
-    } else if (s.state === 'ballend') {
-      c.save();
-      c.textAlign = 'center';
-      c.fillStyle = COLORS.red;
-      c.font = 'bold 34px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.shadowColor = COLORS.red; c.shadowBlur = 18;
-      c.fillText('球掉了…', W / 2, 420);
-      c.restore();
-    }
-    // 救球提示
-    if (s.state === 'playing' && s.ballSaveLeft > 0) {
-      c.save();
-      c.textAlign = 'center';
-      c.globalAlpha = 0.55 + 0.45 * Math.sin(s.time * 6);
-      c.fillStyle = COLORS.jade;
-      c.font = 'bold 16px sans-serif';
-      c.fillText(`救球保护 ${Math.ceil(s.ballSaveLeft)}s`, W / 2, 700);
-      c.restore();
-    }
-    // 锦鲤巡游（双倍分）横幅
-    if (s.festivalLeft > 0) {
-      c.save();
-      c.textAlign = 'center';
-      c.fillStyle = COLORS.jade;
-      c.font = 'bold 20px "PingFang SC","Microsoft YaHei",sans-serif';
-      c.shadowColor = COLORS.jade; c.shadowBlur = 14;
-      c.fillText(`🐟 锦鲤巡游 · 双倍分 ${Math.ceil(s.festivalLeft)}s`, W / 2, 60);
-      c.restore();
-    }
+  // Ball-save lamp.
+  const saveOn = game.saveTimer > 0 && game.state === 'playing';
+  glowCircle(ctx, x + 105, 548, 34, COLORS.jade, saveOn ? 0.55 : 0.08);
+  ctx.beginPath();
+  ctx.arc(x + 105, 548, 13, 0, Math.PI * 2);
+  ctx.fillStyle = saveOn ? COLORS.jade : 'rgba(185,168,232,0.3)';
+  ctx.fill();
+  ctx.fillStyle = COLORS.muted;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText(saveOn ? `BALL SAVE ${Math.ceil(game.saveTimer)}` : 'BALL SAVE', x + 105, 582);
+
+  ctx.fillStyle = COLORS.paper;
+  ctx.font = '15px sans-serif';
+  const lines = [
+    'Z / ←   left flipper',
+    '/ / →   right flipper',
+    'SPACE   hold + release',
+    'A / D   nudge',
+    'M mute · R restart',
+  ];
+  lines.forEach((line, i) => ctx.fillText(line, x + 105, 632 + i * 27));
+}
+
+function drawOverlay(ctx, game) {
+  if (game.state === 'title') {
+    ctx.fillStyle = 'rgba(13,6,32,0.62)';
+    roundRect(ctx, 92, 252, 552, 270, 26);
+    ctx.fill();
+    ctx.strokeStyle = COLORS.lanternGold;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = COLORS.lanternGold;
+    ctx.font = 'bold 58px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText('灯笼巷弹珠', 368, 338);
+    ctx.fillStyle = COLORS.paper;
+    ctx.font = 'bold 24px sans-serif';
+    ctx.fillText('LANTERN ALLEY PINBALL', 368, 382);
+    ctx.font = '18px sans-serif';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText('Light 灯 · 笼 · 巷 to raise the multiplier', 368, 426);
+    ctx.fillText('Ride the Rainbow Bridge, drop every target', 368, 454);
+    ctx.fillStyle = COLORS.neonCyan;
+    ctx.font = 'bold 21px sans-serif';
+    ctx.fillText('Press SPACE to play', 368, 496);
+  } else if (game.state === 'gameover') {
+    ctx.fillStyle = 'rgba(13,6,32,0.68)';
+    roundRect(ctx, 112, 272, 512, 230, 26);
+    ctx.fill();
+    ctx.strokeStyle = COLORS.neonPink;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = COLORS.paper;
+    ctx.font = 'bold 46px sans-serif';
+    ctx.fillText('GAME OVER', 368, 348);
+    ctx.fillStyle = COLORS.lanternGold;
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText(game.score.toLocaleString('en-US'), 368, 402);
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = '18px sans-serif';
+    ctx.fillText(game.newBest ? 'New best score!' : `Best ${game.best.toLocaleString('en-US')}`, 368, 438);
+    ctx.fillStyle = COLORS.neonCyan;
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillText('Press SPACE to play again', 368, 478);
+  } else if (game.message && game.messageTimer > 0) {
+    ctx.textAlign = 'center';
+    ctx.globalAlpha = Math.min(1, game.messageTimer);
+    ctx.fillStyle = 'rgba(13,6,32,0.72)';
+    const w = Math.max(240, game.message.length * 17 + 60);
+    roundRect(ctx, 368 - w / 2, 206, w, 52, 16);
+    ctx.fill();
+    ctx.strokeStyle = COLORS.lanternGold;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = COLORS.paper;
+    ctx.font = 'bold 24px sans-serif';
+    ctx.fillText(game.message, 368, 240);
+    ctx.globalAlpha = 1;
   }
+}
+
+export function draw(ctx, game) {
+  ctx.clearRect(0, 0, VIEW.width, VIEW.height);
+  drawBackdrop(ctx, game.time);
+  drawTableBase(ctx);
+  drawRamp(ctx, game.table, game.time);
+  drawRails(ctx, game.table);
+  drawLanes(ctx, game.table, game.skillLane);
+  drawSaucerAndSpinner(ctx, game);
+  drawTargets(ctx, game.table);
+  game.table.posts
+    .filter((p) => p.kind === 'bumper')
+    .forEach((p, i) => drawBumper(ctx, p, game.bumperFlash[i] || 0, game.time));
+  drawPlunger(ctx, game);
+  for (const flipper of game.flippers) drawFlipper(ctx, flipper);
+  drawBall(ctx, game);
+  drawParticles(ctx, game);
+  drawPanel(ctx, game);
+  drawOverlay(ctx, game);
 }
